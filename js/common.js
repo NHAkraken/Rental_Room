@@ -30,6 +30,7 @@ export const options = (arr, prefix) =>
   arr.map((v) => `<option value="${v}">${esc(t(prefix + v))}</option>`).join("");
 
 export const money = (n) => "$" + Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+export const riel = (n) => Math.round(Number(n || 0)).toLocaleString("en-US") + " ៛";
 
 // username -> internal email (Supabase Auth needs an email). Real emails still work.
 export const USER_DOMAIN = "room.local";

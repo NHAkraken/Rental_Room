@@ -1,12 +1,16 @@
-import { sb, t, esc, money, toEmail, toUsername, todayIso, fmtShortDate, PROFILE_COLS } from "./common.js";
+import { sb, t, esc, money, riel, toEmail, toUsername, todayIso, fmtShortDate, PROFILE_COLS } from "./common.js";
 
 export const fmtDate = (s) => fmtShortDate(s);
 export const msgBox = (el, cls, text) => (el.innerHTML = text ? `<div class="msg ${cls}">${esc(text)}</div>` : "");
-export const calcTotalPayment = (r) =>
-  (Number(r?.price_usd) || 0) +
-  (Number(r?.electricity_usd) || 0) +
-  (Number(r?.water_usd) || 0) +
-  (Number(r?.other_fee_usd) || 0);
+export const DEFAULT_KHR_RATE = 4000;
+export const getKhrRate = (r) => (Number(r?.khr_rate) > 0 ? Number(r.khr_rate) : DEFAULT_KHR_RATE);
+export const calcTotalPayment = (r) => {
+  const rate = getKhrRate(r);
+  const elecUsd = (Number(r?.electricity_khr) || 0) / rate;
+  const waterUsd = (Number(r?.water_khr) || 0) / rate;
+  return (Number(r?.price_usd) || 0) + elecUsd + waterUsd + (Number(r?.other_fee_usd) || 0);
+};
+export const calcTotalKhr = (r) => Math.round(calcTotalPayment(r) * getKhrRate(r));
 
 export async function loadData() {
   // Row Level Security decides what each role can see.
@@ -20,10 +24,12 @@ export async function loadData() {
 
 export function utilityBlock(r) {
   const rent = Number(r.price_usd) || 0;
-  const elec = Number(r.electricity_usd) || 0;
-  const water = Number(r.water_usd) || 0;
+  const elecKhr = Number(r.electricity_khr) || 0;
+  const waterKhr = Number(r.water_khr) || 0;
   const other = Number(r.other_fee_usd) || 0;
-  const total = calcTotalPayment(r);
+  const rate = getKhrRate(r);
+  const totalUsd = calcTotalPayment(r);
+  const totalKhr = calcTotalKhr(r);
   return `
     <div class="facts">
       <div class="fact-card">
@@ -32,13 +38,13 @@ export function utilityBlock(r) {
       </div>
       <div class="fact-card">
         <span class="muted">⚡ ${esc(t("electricityBill"))}</span>
-        <strong>${money(elec)}</strong>
-        ${r.electricity_rate ? `<span class="muted fact-sub">${esc(r.electricity_rate)}</span>` : ""}
+        <strong>${riel(elecKhr)}</strong>
+        <span class="muted fact-sub">≈ ${money(elecKhr / rate)}${r.electricity_rate ? ` · ${esc(r.electricity_rate)}` : ""}</span>
       </div>
       <div class="fact-card">
         <span class="muted">💧 ${esc(t("waterBill"))}</span>
-        <strong>${money(water)}</strong>
-        ${r.water_rate ? `<span class="muted fact-sub">${esc(r.water_rate)}</span>` : ""}
+        <strong>${riel(waterKhr)}</strong>
+        <span class="muted fact-sub">≈ ${money(waterKhr / rate)}${r.water_rate ? ` · ${esc(r.water_rate)}` : ""}</span>
       </div>
       <div class="fact-card">
         <span class="muted">🧾 ${esc(t("otherFee"))}</span>
@@ -57,10 +63,13 @@ export function utilityBlock(r) {
       <div>
         <div class="total-label">${esc(t("totalPayment"))}</div>
         <div class="muted total-breakdown">
-          ${money(rent)} + ${money(elec)} + ${money(water)}${other > 0 ? ` + ${money(other)}` : ""}
+          ${money(rent)} + ${riel(elecKhr)} + ${riel(waterKhr)}${other > 0 ? ` + ${money(other)}` : ""} · (${riel(rate)} / $1)
         </div>
       </div>
-      <div class="total-value">${money(total)}</div>
+      <div style="text-align:right">
+        <div class="total-value">${money(totalUsd)}</div>
+        <div class="muted total-breakdown">≈ ${riel(totalKhr)}</div>
+      </div>
     </div>`;
 }
 
@@ -115,11 +124,13 @@ export function roomItems(rooms, profMap, withOwner) {
         <label class="field"><span>${esc(t("price"))}</span>
           <input name="price_usd" type="number" min="0" step="any" value="${esc(r.price_usd)}"></label>
         <label class="field"><span>${esc(t("electricityBill"))}</span>
-          <input name="electricity_usd" type="number" min="0" step="any" value="${esc(r.electricity_usd || 0)}"></label>
+          <input name="electricity_khr" type="number" min="0" step="100" value="${esc(r.electricity_khr || 0)}"></label>
         <label class="field"><span>${esc(t("waterBill"))}</span>
-          <input name="water_usd" type="number" min="0" step="any" value="${esc(r.water_usd || 0)}"></label>
+          <input name="water_khr" type="number" min="0" step="100" value="${esc(r.water_khr || 0)}"></label>
         <label class="field"><span>${esc(t("otherFee"))}</span>
           <input name="other_fee_usd" type="number" min="0" step="any" value="${esc(r.other_fee_usd || 0)}"></label>
+        <label class="field"><span>${esc(t("exchangeRate"))}</span>
+          <input name="khr_rate" type="number" min="1" step="any" value="${esc(getKhrRate(r))}"></label>
         <label class="field"><span>${esc(t("depositUsd"))}</span>
           <input name="deposit_usd" type="number" min="0" step="any" value="${esc(r.deposit_usd)}"></label>
         <label class="field"><span>${esc(t("electricity"))}</span>
@@ -131,7 +142,7 @@ export function roomItems(rooms, profMap, withOwner) {
       </div>
       <div class="total-bar">
         <span class="muted">${esc(t("totalPayment"))}:</span>
-        <strong data-total-amount>${money(calcTotalPayment(r))}</strong>
+        <strong data-total-amount>${money(calcTotalPayment(r))} <span class="muted">(${riel(calcTotalKhr(r))})</span></strong>
       </div>
       <div class="actions">
         <button class="btn ghost sm" data-act="save">${esc(t("save"))}</button>
@@ -158,9 +169,11 @@ export function onRoomInput(e) {
   const item = e.target.closest(".room-item");
   if (!item) return;
   const n = (name) => Number(item.querySelector(`[name=${name}]`)?.value) || 0;
-  const total = n("price_usd") + n("electricity_usd") + n("water_usd") + n("other_fee_usd");
+  const rate = n("khr_rate") > 0 ? n("khr_rate") : DEFAULT_KHR_RATE;
+  const totalUsd = n("price_usd") + (n("electricity_khr") + n("water_khr")) / rate + n("other_fee_usd");
+  const totalKhr = Math.round(totalUsd * rate);
   const out = item.querySelector("[data-total-amount]");
-  if (out) out.textContent = money(total);
+  if (out) out.innerHTML = `${money(totalUsd)} <span class="muted">(${riel(totalKhr)})</span>`;
 }
 
 export async function onRoomAction(e, reload) {
@@ -178,9 +191,10 @@ export async function onRoomAction(e, reload) {
   if (act === "save") {
     ({ error } = await sb.from("rooms").update({
       price_usd: Number(val("price_usd")) || 0,
-      electricity_usd: Number(val("electricity_usd")) || 0,
-      water_usd: Number(val("water_usd")) || 0,
+      electricity_khr: Math.round(Number(val("electricity_khr")) || 0),
+      water_khr: Math.round(Number(val("water_khr")) || 0),
       other_fee_usd: Number(val("other_fee_usd")) || 0,
+      khr_rate: Number(val("khr_rate")) > 0 ? Number(val("khr_rate")) : DEFAULT_KHR_RATE,
       deposit_usd: Number(val("deposit_usd")) || 0,
       electricity_rate: val("electricity_rate") || null,
       water_rate: val("water_rate") || null,
@@ -279,7 +293,7 @@ export function buildPaymentPayload(info, room = null) {
   if (info.payment_account_number) lines.push(`${t("accountNumber")}: ${info.payment_account_number}`);
   if (room) {
     lines.push(`${t("roomName")}: ${room.title}`);
-    lines.push(`${t("totalPayment")}: ${money(calcTotalPayment(room))}`);
+    lines.push(`${t("totalPayment")}: ${money(calcTotalPayment(room))} (${riel(calcTotalKhr(room))})`);
   }
   return lines.join("\n");
 }
@@ -494,6 +508,7 @@ export function paymentViewHtml(owner, room) {
         <div>
           <span class="muted">${esc(t("totalPayment"))}</span>
           <strong class="payment-total">${money(calcTotalPayment(room))}</strong>
+          <span class="muted">≈ ${riel(calcTotalKhr(room))}</span>
         </div>
       </div>
       ${primaryQr ? `
