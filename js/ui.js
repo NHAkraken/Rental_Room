@@ -1,4 +1,4 @@
-import { sb, t, esc, money, toEmail, toUsername, todayIso, fmtShortDate } from "./common.js";
+import { sb, t, esc, money, toEmail, toUsername, todayIso, fmtShortDate, PROFILE_COLS } from "./common.js";
 
 export const fmtDate = (s) => fmtShortDate(s);
 export const msgBox = (el, cls, text) => (el.innerHTML = text ? `<div class="msg ${cls}">${esc(text)}</div>` : "");
@@ -8,7 +8,7 @@ export async function loadData() {
   const [rooms, reports, profiles] = await Promise.all([
     sb.from("rooms").select("*").order("created_at", { ascending: false }),
     sb.from("reports").select("*").order("created_at", { ascending: false }),
-    sb.from("profiles").select("id,email,role").order("created_at", { ascending: false }),
+    sb.from("profiles").select(PROFILE_COLS).order("created_at", { ascending: false }),
   ]);
   return { rooms: rooms.data || [], reports: reports.data || [], profiles: profiles.data || [] };
 }
@@ -190,4 +190,298 @@ export function roomRowFromForm(f) {
     electricity_rate: f.electricity_rate.value.trim() || null,
     water_rate: f.water_rate.value.trim() || null,
   };
+}
+
+/* ───────────── Payment method & QR code ───────────── */
+export function makeQrDataUrl(text, size = 260) {
+  if (!text || typeof window.qrcode !== "function") return "";
+  try {
+    const qr = window.qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    const margin = 4;
+    const cells = count + margin * 2;
+    const scale = Math.max(2, Math.floor(size / cells));
+    const dim = cells * scale;
+    const canvas = document.createElement("canvas");
+    canvas.width = dim;
+    canvas.height = dim;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.fillStyle = "#0f172a";
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect((c + margin) * scale, (r + margin) * scale, scale, scale);
+      }
+    }
+    return canvas.toDataURL("image/png");
+  } catch (err) {
+    console.error("QR generation failed:", err);
+    return "";
+  }
+}
+
+export function buildPaymentPayload(info, room = null) {
+  if (!info) return "";
+  if (info.payment_qr_text && info.payment_qr_text.trim()) return info.payment_qr_text.trim();
+  const lines = [];
+  if (info.payment_bank) lines.push(`${t("paymentBank")}: ${info.payment_bank}`);
+  if (info.payment_account_name) lines.push(`${t("accountName")}: ${info.payment_account_name}`);
+  if (info.payment_account_number) lines.push(`${t("accountNumber")}: ${info.payment_account_number}`);
+  if (room) {
+    lines.push(`${t("roomName")}: ${room.title}`);
+    lines.push(`${t("price")}: ${money(room.price_usd)}`);
+  }
+  return lines.join("\n");
+}
+
+function compressQrImage(file, maxDim = 520) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file"));
+      img.onload = () => {
+        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function paymentEditorHtml(withOwnerSelect = false) {
+  return `
+    <section class="panel" id="paymentPanel">
+      <h2 data-i18n="paymentMethod"></h2>
+      <p class="muted" style="margin:-6px 0 14px" data-i18n="qrImageHint"></p>
+      <div class="payment-layout">
+        <form id="paymentForm" class="payment-form">
+          <div class="form-grid">
+            ${withOwnerSelect ? `<label class="field full"><span data-i18n="owner"></span>
+              <select name="owner_id" id="paymentOwnerSelect"></select></label>` : ""}
+            <label class="field"><span data-i18n="paymentBank"></span>
+              <input name="payment_bank" list="bankPresets" maxlength="80" data-i18n-placeholder="paymentBankPh">
+              <datalist id="bankPresets">
+                <option value="ABA Bank"></option>
+                <option value="ACLEDA Bank"></option>
+                <option value="Wing"></option>
+                <option value="KHQR"></option>
+                <option value="Canadia Bank"></option>
+                <option value="Cash"></option>
+              </datalist></label>
+            <label class="field"><span data-i18n="accountName"></span>
+              <input name="payment_account_name" maxlength="100" data-i18n-placeholder="accountNamePh"></label>
+            <label class="field"><span data-i18n="accountNumber"></span>
+              <input name="payment_account_number" maxlength="80" data-i18n-placeholder="accountNumberPh"></label>
+            <label class="field full"><span data-i18n="qrText"></span>
+              <input name="payment_qr_text" maxlength="500" data-i18n-placeholder="qrTextPh"></label>
+            <label class="field full"><span data-i18n="uploadQr"></span>
+              <input name="qr_file" type="file" accept="image/*"></label>
+          </div>
+          <div id="paymentMsg"></div>
+          <div class="actions">
+            <button class="btn" type="submit" data-i18n="savePayment"></button>
+            <button class="btn ghost" type="button" id="genQrBtn" data-i18n="generateQr"></button>
+            <button class="btn danger sm" type="button" id="removeQrBtn" data-i18n="removeQr" style="display:none"></button>
+          </div>
+        </form>
+        <div class="qr-preview-box" id="qrPreviewBox"></div>
+      </div>
+    </section>`;
+}
+
+export function bindPaymentEditor(getProfileById, onSaved) {
+  const form = document.getElementById("paymentForm");
+  const msg = document.getElementById("paymentMsg");
+  const preview = document.getElementById("qrPreviewBox");
+  const removeBtn = document.getElementById("removeQrBtn");
+  const genBtn = document.getElementById("genQrBtn");
+  const ownerSel = document.getElementById("paymentOwnerSelect");
+  if (!form) return { fill: () => {} };
+
+  let currentQrImage = "";
+
+  const renderPreview = (overrideUrl = "", labelKey = "ownerQr") => {
+    const imgUrl = overrideUrl || currentQrImage;
+    removeBtn.style.display = currentQrImage ? "" : "none";
+    if (!imgUrl) {
+      const payload = buildPaymentPayload({
+        payment_bank: form.payment_bank.value.trim(),
+        payment_account_name: form.payment_account_name.value.trim(),
+        payment_account_number: form.payment_account_number.value.trim(),
+        payment_qr_text: form.payment_qr_text.value.trim(),
+      });
+      const autoQr = payload ? makeQrDataUrl(payload) : "";
+      if (!autoQr) {
+        preview.innerHTML = `<div class="qr-empty muted">${esc(t("scanToPay"))}</div>`;
+        return;
+      }
+      preview.innerHTML = `
+        <span class="tag tag-info">${esc(t("generatedQr"))}</span>
+        <img class="qr-img" src="${autoQr}" alt="QR Code">
+        <a class="btn ghost sm" href="${autoQr}" download="payment-qr.png">${esc(t("downloadQr"))}</a>`;
+      return;
+    }
+    preview.innerHTML = `
+      <span class="tag tag-ok">${esc(t(labelKey))}</span>
+      <img class="qr-img" src="${imgUrl}" alt="QR Code">
+      <a class="btn ghost sm" href="${imgUrl}" download="payment-qr.png">${esc(t("downloadQr"))}</a>`;
+  };
+
+  const fill = (profile) => {
+    if (!profile) return;
+    form.payment_bank.value = profile.payment_bank || "";
+    form.payment_account_name.value = profile.payment_account_name || "";
+    form.payment_account_number.value = profile.payment_account_number || "";
+    form.payment_qr_text.value = profile.payment_qr_text || "";
+    form.qr_file.value = "";
+    currentQrImage = profile.payment_qr_image || "";
+    renderPreview();
+  };
+
+  if (ownerSel) {
+    ownerSel.addEventListener("change", () => {
+      msg.innerHTML = "";
+      fill(getProfileById(ownerSel.value));
+    });
+  }
+
+  form.qr_file.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    msg.innerHTML = "";
+    try {
+      currentQrImage = await compressQrImage(file);
+      renderPreview(currentQrImage, "ownerQr");
+    } catch (err) {
+      msgBox(msg, "err", err.message);
+    }
+  });
+
+  genBtn.addEventListener("click", () => {
+    msg.innerHTML = "";
+    const payload = buildPaymentPayload({
+      payment_bank: form.payment_bank.value.trim(),
+      payment_account_name: form.payment_account_name.value.trim(),
+      payment_account_number: form.payment_account_number.value.trim(),
+      payment_qr_text: form.payment_qr_text.value.trim(),
+    });
+    if (!payload) return msgBox(msg, "err", t("qrEmpty"));
+    const dataUrl = makeQrDataUrl(payload);
+    if (!dataUrl) return msgBox(msg, "err", t("error"));
+    currentQrImage = dataUrl;
+    form.qr_file.value = "";
+    renderPreview(currentQrImage, "generatedQr");
+  });
+
+  removeBtn.addEventListener("click", () => {
+    currentQrImage = "";
+    form.qr_file.value = "";
+    renderPreview();
+  });
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    msg.innerHTML = "";
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const { error } = await sb.rpc("save_payment_method", {
+      p_bank: form.payment_bank.value.trim(),
+      p_account_name: form.payment_account_name.value.trim(),
+      p_account_number: form.payment_account_number.value.trim(),
+      p_qr_text: form.payment_qr_text.value.trim(),
+      p_qr_image: currentQrImage || null,
+      p_owner_id: ownerSel ? ownerSel.value : null,
+    });
+    btn.disabled = false;
+    if (error) return msgBox(msg, "err", error.message);
+    msgBox(msg, "okk", t("paymentSaved"));
+    if (onSaved) onSaved();
+  };
+
+  return { fill };
+}
+
+export function paymentViewHtml(owner, room) {
+  const hasAny = owner && (owner.payment_bank || owner.payment_account_name || owner.payment_account_number || owner.payment_qr_text || owner.payment_qr_image);
+  if (!hasAny) {
+    return `
+      <div class="divider"></div>
+      <h3>💳 ${esc(t("paymentMethod"))}</h3>
+      <p class="empty-state">${esc(t("noPaymentMethod"))}</p>`;
+  }
+  const payload = buildPaymentPayload(owner, room);
+  const generatedUrl = payload ? makeQrDataUrl(payload) : "";
+  const primaryQr = owner.payment_qr_image || generatedUrl;
+  const isUploaded = Boolean(owner.payment_qr_image);
+
+  return `
+    <div class="divider"></div>
+    <h3>💳 ${esc(t("paymentMethod"))}</h3>
+    <div class="payment-view" data-gen-qr="${esc(generatedUrl)}" data-owner-qr="${esc(owner.payment_qr_image || "")}">
+      <div class="payment-details">
+        ${owner.payment_bank ? `<div><span class="muted">${esc(t("paymentBank"))}</span><strong>${esc(owner.payment_bank)}</strong></div>` : ""}
+        ${owner.payment_account_name ? `<div><span class="muted">${esc(t("accountName"))}</span><strong>${esc(owner.payment_account_name)}</strong></div>` : ""}
+        ${owner.payment_account_number ? `
+          <div>
+            <span class="muted">${esc(t("accountNumber"))}</span>
+            <div class="inline">
+              <strong>${esc(owner.payment_account_number)}</strong>
+              <button class="btn ghost sm" type="button" data-copy-acc="${esc(owner.payment_account_number)}">${esc(t("copyAccount"))}</button>
+            </div>
+          </div>` : ""}
+        <div><span class="muted">${esc(t("price"))}</span><strong>${money(room.price_usd)}${esc(t("perMonth"))}</strong></div>
+      </div>
+      ${primaryQr ? `
+        <div class="qr-preview-box">
+          <span class="tag ${isUploaded ? "tag-ok" : "tag-info"}" data-qr-badge>${esc(t(isUploaded ? "ownerQr" : "generatedQr"))}</span>
+          <img class="qr-img" data-qr-img src="${primaryQr}" alt="Payment QR Code">
+          <div class="actions" style="justify-content:center">
+            <a class="btn ghost sm" data-qr-dl href="${primaryQr}" download="payment-qr.png">${esc(t("downloadQr"))}</a>
+            ${isUploaded && generatedUrl ? `<button class="btn ghost sm" type="button" data-toggle-qr="gen">${esc(t("generateQr"))}</button>` : ""}
+          </div>
+        </div>` : ""}
+    </div>`;
+}
+
+export async function onPaymentViewClick(e) {
+  const copyBtn = e.target.closest("button[data-copy-acc]");
+  if (copyBtn) {
+    try {
+      await navigator.clipboard.writeText(copyBtn.dataset.copyAcc);
+      copyBtn.textContent = t("copied");
+      setTimeout(() => (copyBtn.textContent = t("copyAccount")), 1500);
+    } catch { /* ignore */ }
+    return;
+  }
+  const toggleBtn = e.target.closest("button[data-toggle-qr]");
+  if (toggleBtn) {
+    const box = toggleBtn.closest(".payment-view");
+    const img = box.querySelector("[data-qr-img]");
+    const dl = box.querySelector("[data-qr-dl]");
+    const badge = box.querySelector("[data-qr-badge]");
+    const showGen = toggleBtn.dataset.toggleQr === "gen";
+    const url = showGen ? box.dataset.genQr : box.dataset.ownerQr;
+    if (!url) return;
+    img.src = url;
+    dl.href = url;
+    badge.textContent = t(showGen ? "generatedQr" : "ownerQr");
+    badge.className = `tag ${showGen ? "tag-info" : "tag-ok"}`;
+    toggleBtn.dataset.toggleQr = showGen ? "owner" : "gen";
+    toggleBtn.textContent = t(showGen ? "ownerQr" : "generateQr");
+  }
 }

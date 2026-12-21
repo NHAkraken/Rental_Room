@@ -1,16 +1,17 @@
 import { sb, t, applyI18n, renderNav, setNavUser, esc, options, CITIES, TYPES, getProfile } from "./common.js";
-import { msgBox, loadData, utilityBlock, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm } from "./ui.js";
+import { msgBox, loadData, utilityBlock, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor, paymentViewHtml, onPaymentViewClick } from "./ui.js";
 
 const app = document.getElementById("app");
 
 /* ───────────── Owner ───────────── */
-function showOwner() {
+function showOwner(me) {
   app.innerHTML = `
   <div class="stack">
     <div class="page-head">
       <h1>${esc(t("ownerPanel"))}</h1>
     </div>
     <section class="panel"><h2 data-i18n="stats"></h2><div id="stats" class="facts stats-grid"></div></section>
+    ${paymentEditorHtml(false)}
     <section class="panel">
       <h2 data-i18n="newRoom"></h2>
       <form id="roomForm">
@@ -30,10 +31,17 @@ function showOwner() {
   </div>`;
   applyI18n(app);
 
+  let paymentFilled = false;
+  const paymentEditor = bindPaymentEditor(() => me, () => reload());
+
   const reload = async () => {
     const d = await loadData();
     const roomMap = Object.fromEntries(d.rooms.map((r) => [r.id, r]));
     const profMap = Object.fromEntries(d.profiles.map((p) => [p.id, p]));
+    if (!paymentFilled) {
+      paymentEditor.fill(profMap[me.id] || me);
+      paymentFilled = true;
+    }
     const occupied = d.rooms.filter((r) => r.renter_id).length;
     const vacant = d.rooms.length - occupied;
     const openReports = d.reports.filter((p) => p.status === "open").length;
@@ -78,7 +86,8 @@ function showRenter(me) {
   const reload = async () => {
     const d = await loadData();
     const roomMap = Object.fromEntries(d.rooms.map((r) => [r.id, r]));
-    const profMap = { [me.id]: me };
+    const profMap = Object.fromEntries(d.profiles.map((p) => [p.id, p]));
+    if (!profMap[me.id]) profMap[me.id] = me;
     const box = document.getElementById("rooms");
 
     box.innerHTML = d.rooms.length
@@ -92,6 +101,7 @@ function showRenter(me) {
           </div>
           <p class="muted room-loc">📍 ${esc([r.address, t("city_" + r.city)].filter(Boolean).join(", "))}</p>
           ${utilityBlock(r)}
+          ${paymentViewHtml(profMap[r.owner_id], r)}
           <div class="divider"></div>
           <h3>${esc(t("reportProblem"))}</h3>
           <form class="reportForm stack" style="gap:10px">
@@ -104,6 +114,8 @@ function showRenter(me) {
 
     document.getElementById("reports").innerHTML = reportList(d.reports, roomMap, profMap, false);
   };
+
+  document.getElementById("rooms").addEventListener("click", onPaymentViewClick);
 
   document.getElementById("rooms").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -131,7 +143,7 @@ try {
     else if (profile.role === "admin") location.replace("admin.html");
     else {
       setNavUser(profile);
-      if (profile.role === "owner") showOwner();
+      if (profile.role === "owner") showOwner(profile);
       else showRenter(profile);
     }
   }

@@ -13,8 +13,19 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text not null,
   role text not null default 'renter' check (role in ('owner','renter','admin')),
+  payment_bank text,
+  payment_account_name text,
+  payment_account_number text,
+  payment_qr_text text,
+  payment_qr_image text,
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists payment_bank text;
+alter table public.profiles add column if not exists payment_account_name text;
+alter table public.profiles add column if not exists payment_account_number text;
+alter table public.profiles add column if not exists payment_qr_text text;
+alter table public.profiles add column if not exists payment_qr_image text;
 
 -- new sign-ups: role comes from the sign-up form, but only owner/renter is accepted (never admin)
 create or replace function public.handle_new_user()
@@ -166,6 +177,11 @@ create policy "owner reads own renters" on public.profiles
   for select to authenticated
   using (exists (select 1 from public.rooms r where r.renter_id = profiles.id and r.owner_id = auth.uid()));
 
+drop policy if exists "renter reads own owner" on public.profiles;
+create policy "renter reads own owner" on public.profiles
+  for select to authenticated
+  using (exists (select 1 from public.rooms r where r.owner_id = profiles.id and r.renter_id = auth.uid()));
+
 drop policy if exists "admin updates profiles" on public.profiles;
 create policy "admin updates profiles" on public.profiles
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
@@ -283,10 +299,38 @@ begin
   delete from auth.users where id = p_id;
 end $$;
 
+create or replace function public.save_payment_method(
+  p_bank text,
+  p_account_name text,
+  p_account_number text,
+  p_qr_text text,
+  p_qr_image text,
+  p_owner_id uuid default null
+)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_target uuid := coalesce(p_owner_id, auth.uid());
+begin
+  if not public.is_owner() then raise exception 'Only owners or admins can set payment methods'; end if;
+  if v_target <> auth.uid() and not public.is_admin() then raise exception 'Not allowed'; end if;
+  if p_qr_image is not null and char_length(p_qr_image) > 500000 then
+    raise exception 'QR image is too large. Please use a smaller image.';
+  end if;
+
+  update public.profiles
+  set payment_bank = nullif(btrim(p_bank), ''),
+      payment_account_name = nullif(btrim(p_account_name), ''),
+      payment_account_number = nullif(btrim(p_account_number), ''),
+      payment_qr_text = nullif(btrim(p_qr_text), ''),
+      payment_qr_image = nullif(btrim(p_qr_image), '')
+  where id = v_target;
+end $$;
+
 revoke all on function public.admin_create_user(text, text, text) from public, anon;
 revoke all on function public.admin_set_password(uuid, text) from public, anon;
 revoke all on function public.admin_delete_user(uuid) from public, anon;
 revoke all on function public.assign_renter(uuid, text, date) from public, anon;
+revoke all on function public.save_payment_method(text, text, text, text, text, uuid) from public, anon;
 
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on public.profiles to authenticated;
@@ -295,6 +339,7 @@ grant select, insert, update, delete on public.reports  to authenticated;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.is_owner() to authenticated;
 grant execute on function public.assign_renter(uuid, text, date) to authenticated;
+grant execute on function public.save_payment_method(text, text, text, text, text, uuid) to authenticated;
 grant execute on function public.admin_create_user(text, text, text) to authenticated;
 grant execute on function public.admin_set_password(uuid, text) to authenticated;
 grant execute on function public.admin_delete_user(uuid) to authenticated;

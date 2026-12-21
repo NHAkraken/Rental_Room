@@ -1,5 +1,5 @@
 import { sb, t, applyI18n, renderNav, setNavUser, esc, options, CITIES, TYPES, getProfile, toEmail, toUsername } from "./common.js";
-import { msgBox, loadData, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm } from "./ui.js";
+import { msgBox, loadData, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor } from "./ui.js";
 
 const app = document.getElementById("app");
 
@@ -43,6 +43,8 @@ function showAdmin(me) {
       <div id="users"></div>
     </section>
 
+    ${paymentEditorHtml(true)}
+
     <section class="panel">
       <h2 data-i18n="newRoom"></h2>
       <form id="roomForm">
@@ -67,10 +69,15 @@ function showAdmin(me) {
   </div>`;
   applyI18n(app);
 
+  let latestProfMap = {};
+  let paymentFilled = false;
+  const paymentEditor = bindPaymentEditor((id) => latestProfMap[id], () => reload());
+
   const reload = async () => {
     const d = await loadData();
     const roomMap = Object.fromEntries(d.rooms.map((r) => [r.id, r]));
     const profMap = Object.fromEntries(d.profiles.map((p) => [p.id, p]));
+    latestProfMap = profMap;
     const stat = (label, n, cls = "") => `<div class="fact-card ${cls}"><span class="muted">${esc(label)}</span><strong>${n}</strong></div>`;
     const count = (role) => d.profiles.filter((p) => p.role === role).length;
 
@@ -107,8 +114,18 @@ function showAdmin(me) {
       : `<p class="empty-state">${esc(t("noUsers"))}</p>`;
 
     const owners = d.profiles.filter((p) => p.role === "owner" || p.role === "admin");
-    document.getElementById("ownerSelect").innerHTML =
-      owners.map((p) => `<option value="${esc(p.id)}">${esc(toUsername(p.email))}</option>`).join("");
+    const ownerOpts = owners.map((p) => `<option value="${esc(p.id)}">${esc(toUsername(p.email))}</option>`).join("");
+    document.getElementById("ownerSelect").innerHTML = ownerOpts;
+    const payOwnerSel = document.getElementById("paymentOwnerSelect");
+    if (payOwnerSel) {
+      const prev = payOwnerSel.value || me.id;
+      payOwnerSel.innerHTML = ownerOpts;
+      if (owners.some((o) => o.id === prev)) payOwnerSel.value = prev;
+      if (!paymentFilled) {
+        paymentEditor.fill(profMap[payOwnerSel.value] || me);
+        paymentFilled = true;
+      }
+    }
 
     document.getElementById("rooms").innerHTML = roomItems(d.rooms, profMap, true);
     document.getElementById("reports").innerHTML = reportList(d.reports, roomMap, profMap, true);

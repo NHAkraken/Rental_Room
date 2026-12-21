@@ -51,8 +51,10 @@ export const fmtShortDate = (s) => {
   return d.toLocaleDateString(lang === "km" ? "km-KH" : "en-US", { year: "numeric", month: "short", day: "numeric" });
 };
 
+export const PROFILE_COLS = "id,email,role,payment_bank,payment_account_name,payment_account_number,payment_qr_text,payment_qr_image";
+
 export async function getProfile(user) {
-  const { data, error } = await sb.from("profiles").select("id,email,role").eq("id", user.id).maybeSingle();
+  const { data, error } = await sb.from("profiles").select(PROFILE_COLS).eq("id", user.id).maybeSingle();
   if (error) throw error;
   if (!data) console.warn("No profile row for auth user", user.id, user.email);
   return data;
