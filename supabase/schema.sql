@@ -90,6 +90,9 @@ create table if not exists public.rooms (
 -- the renter currently living in the room and the date they started living there
 alter table public.rooms add column if not exists renter_id uuid references auth.users(id) on delete set null;
 alter table public.rooms add column if not exists move_in_date date;
+alter table public.rooms add column if not exists electricity_usd numeric(10,2) not null default 0 check (electricity_usd >= 0);
+alter table public.rooms add column if not exists water_usd numeric(10,2) not null default 0 check (water_usd >= 0);
+alter table public.rooms add column if not exists other_fee_usd numeric(10,2) not null default 0 check (other_fee_usd >= 0);
 
 create index if not exists rooms_owner_idx  on public.rooms (owner_id);
 create index if not exists rooms_renter_idx on public.rooms (renter_id);

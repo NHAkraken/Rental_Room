@@ -2,6 +2,11 @@ import { sb, t, esc, money, toEmail, toUsername, todayIso, fmtShortDate, PROFILE
 
 export const fmtDate = (s) => fmtShortDate(s);
 export const msgBox = (el, cls, text) => (el.innerHTML = text ? `<div class="msg ${cls}">${esc(text)}</div>` : "");
+export const calcTotalPayment = (r) =>
+  (Number(r?.price_usd) || 0) +
+  (Number(r?.electricity_usd) || 0) +
+  (Number(r?.water_usd) || 0) +
+  (Number(r?.other_fee_usd) || 0);
 
 export async function loadData() {
   // Row Level Security decides what each role can see.
@@ -14,28 +19,48 @@ export async function loadData() {
 }
 
 export function utilityBlock(r) {
+  const rent = Number(r.price_usd) || 0;
+  const elec = Number(r.electricity_usd) || 0;
+  const water = Number(r.water_usd) || 0;
+  const other = Number(r.other_fee_usd) || 0;
+  const total = calcTotalPayment(r);
   return `
     <div class="facts">
-      <div class="fact-card fact-primary">
+      <div class="fact-card">
         <span class="muted">💵 ${esc(t("price"))}</span>
-        <strong>${money(r.price_usd)}<span class="fact-unit">${esc(t("perMonth"))}</span></strong>
+        <strong>${money(rent)}<span class="fact-unit">${esc(t("perMonth"))}</span></strong>
+      </div>
+      <div class="fact-card">
+        <span class="muted">⚡ ${esc(t("electricityBill"))}</span>
+        <strong>${money(elec)}</strong>
+        ${r.electricity_rate ? `<span class="muted fact-sub">${esc(r.electricity_rate)}</span>` : ""}
+      </div>
+      <div class="fact-card">
+        <span class="muted">💧 ${esc(t("waterBill"))}</span>
+        <strong>${money(water)}</strong>
+        ${r.water_rate ? `<span class="muted fact-sub">${esc(r.water_rate)}</span>` : ""}
+      </div>
+      <div class="fact-card">
+        <span class="muted">🧾 ${esc(t("otherFee"))}</span>
+        <strong>${money(other)}</strong>
       </div>
       <div class="fact-card">
         <span class="muted">🔒 ${esc(t("deposit"))}</span>
         <strong>${money(r.deposit_usd)}</strong>
       </div>
-      <div class="fact-card">
-        <span class="muted">⚡ ${esc(t("electricity"))}</span>
-        <strong>${esc(r.electricity_rate || "—")}</strong>
-      </div>
-      <div class="fact-card">
-        <span class="muted">💧 ${esc(t("water"))}</span>
-        <strong>${esc(r.water_rate || "—")}</strong>
-      </div>
       <div class="fact-card fact-accent">
         <span class="muted">📅 ${esc(t("moveInDate"))}</span>
         <strong>${esc(r.move_in_date ? fmtShortDate(r.move_in_date) : t("notSet"))}</strong>
       </div>
+    </div>
+    <div class="total-banner">
+      <div>
+        <div class="total-label">${esc(t("totalPayment"))}</div>
+        <div class="muted total-breakdown">
+          ${money(rent)} + ${money(elec)} + ${money(water)}${other > 0 ? ` + ${money(other)}` : ""}
+        </div>
+      </div>
+      <div class="total-value">${money(total)}</div>
     </div>`;
 }
 
@@ -89,6 +114,12 @@ export function roomItems(rooms, profMap, withOwner) {
       <div class="form-grid edit-grid">
         <label class="field"><span>${esc(t("price"))}</span>
           <input name="price_usd" type="number" min="0" step="any" value="${esc(r.price_usd)}"></label>
+        <label class="field"><span>${esc(t("electricityBill"))}</span>
+          <input name="electricity_usd" type="number" min="0" step="any" value="${esc(r.electricity_usd || 0)}"></label>
+        <label class="field"><span>${esc(t("waterBill"))}</span>
+          <input name="water_usd" type="number" min="0" step="any" value="${esc(r.water_usd || 0)}"></label>
+        <label class="field"><span>${esc(t("otherFee"))}</span>
+          <input name="other_fee_usd" type="number" min="0" step="any" value="${esc(r.other_fee_usd || 0)}"></label>
         <label class="field"><span>${esc(t("depositUsd"))}</span>
           <input name="deposit_usd" type="number" min="0" step="any" value="${esc(r.deposit_usd)}"></label>
         <label class="field"><span>${esc(t("electricity"))}</span>
@@ -97,6 +128,10 @@ export function roomItems(rooms, profMap, withOwner) {
           <input name="water_rate" maxlength="80" value="${esc(r.water_rate || "")}"></label>
         <label class="field"><span>${esc(t("moveInDate"))}</span>
           <input name="move_in_date" type="date" value="${esc(r.move_in_date || "")}"></label>
+      </div>
+      <div class="total-bar">
+        <span class="muted">${esc(t("totalPayment"))}:</span>
+        <strong data-total-amount>${money(calcTotalPayment(r))}</strong>
       </div>
       <div class="actions">
         <button class="btn ghost sm" data-act="save">${esc(t("save"))}</button>
@@ -119,6 +154,15 @@ export function roomItems(rooms, profMap, withOwner) {
     </div>`).join("");
 }
 
+export function onRoomInput(e) {
+  const item = e.target.closest(".room-item");
+  if (!item) return;
+  const n = (name) => Number(item.querySelector(`[name=${name}]`)?.value) || 0;
+  const total = n("price_usd") + n("electricity_usd") + n("water_usd") + n("other_fee_usd");
+  const out = item.querySelector("[data-total-amount]");
+  if (out) out.textContent = money(total);
+}
+
 export async function onRoomAction(e, reload) {
   const btn = e.target.closest("button[data-act]");
   const item = e.target.closest(".room-item");
@@ -134,6 +178,9 @@ export async function onRoomAction(e, reload) {
   if (act === "save") {
     ({ error } = await sb.from("rooms").update({
       price_usd: Number(val("price_usd")) || 0,
+      electricity_usd: Number(val("electricity_usd")) || 0,
+      water_usd: Number(val("water_usd")) || 0,
+      other_fee_usd: Number(val("other_fee_usd")) || 0,
       deposit_usd: Number(val("deposit_usd")) || 0,
       electricity_rate: val("electricity_rate") || null,
       water_rate: val("water_rate") || null,
@@ -232,7 +279,7 @@ export function buildPaymentPayload(info, room = null) {
   if (info.payment_account_number) lines.push(`${t("accountNumber")}: ${info.payment_account_number}`);
   if (room) {
     lines.push(`${t("roomName")}: ${room.title}`);
-    lines.push(`${t("price")}: ${money(room.price_usd)}`);
+    lines.push(`${t("totalPayment")}: ${money(calcTotalPayment(room))}`);
   }
   return lines.join("\n");
 }
@@ -444,7 +491,10 @@ export function paymentViewHtml(owner, room) {
               <button class="btn ghost sm" type="button" data-copy-acc="${esc(owner.payment_account_number)}">${esc(t("copyAccount"))}</button>
             </div>
           </div>` : ""}
-        <div><span class="muted">${esc(t("price"))}</span><strong>${money(room.price_usd)}${esc(t("perMonth"))}</strong></div>
+        <div>
+          <span class="muted">${esc(t("totalPayment"))}</span>
+          <strong class="payment-total">${money(calcTotalPayment(room))}</strong>
+        </div>
       </div>
       ${primaryQr ? `
         <div class="qr-preview-box">

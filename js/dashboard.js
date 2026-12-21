@@ -1,5 +1,5 @@
-import { sb, t, applyI18n, renderNav, setNavUser, esc, options, CITIES, TYPES, getProfile } from "./common.js";
-import { msgBox, loadData, utilityBlock, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor, paymentViewHtml, onPaymentViewClick } from "./ui.js";
+import { sb, t, applyI18n, renderNav, setNavUser, esc, money, options, CITIES, TYPES, getProfile } from "./common.js";
+import { msgBox, loadData, utilityBlock, reportList, onReportAction, roomItems, onRoomAction, onRoomInput, calcTotalPayment, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor, paymentViewHtml, onPaymentViewClick } from "./ui.js";
 
 const app = document.getElementById("app");
 
@@ -42,16 +42,19 @@ function showOwner(me) {
       paymentEditor.fill(profMap[me.id] || me);
       paymentFilled = true;
     }
-    const occupied = d.rooms.filter((r) => r.renter_id).length;
+    const occupiedRooms = d.rooms.filter((r) => r.renter_id);
+    const occupied = occupiedRooms.length;
     const vacant = d.rooms.length - occupied;
     const openReports = d.reports.filter((p) => p.status === "open").length;
+    const totalRev = occupiedRooms.reduce((sum, r) => sum + calcTotalPayment(r), 0);
     const stat = (label, n, cls = "") => `<div class="fact-card ${cls}"><span class="muted">${esc(label)}</span><strong>${n}</strong></div>`;
 
     document.getElementById("stats").innerHTML =
       stat(t("rooms"), d.rooms.length, "fact-primary") +
       stat(t("occupied"), occupied, "fact-ok") +
       stat(t("vacant"), vacant, "fact-warn") +
-      stat(t("openReports"), openReports);
+      stat(t("openReports"), openReports) +
+      stat(t("totalRevenue"), money(totalRev), "fact-accent");
     document.getElementById("roomsCount").textContent = d.rooms.length;
     document.getElementById("reportsCount").textContent = d.reports.length;
     document.getElementById("rooms").innerHTML = roomItems(d.rooms, profMap, false);
@@ -69,6 +72,7 @@ function showOwner(me) {
     reload();
   };
   document.getElementById("rooms").addEventListener("click", (e) => onRoomAction(e, reload));
+  document.getElementById("rooms").addEventListener("input", onRoomInput);
   document.getElementById("reports").addEventListener("click", (e) => onReportAction(e, reload));
   reload();
 }

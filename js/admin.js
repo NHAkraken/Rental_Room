@@ -1,5 +1,5 @@
-import { sb, t, applyI18n, renderNav, setNavUser, esc, options, CITIES, TYPES, getProfile, toEmail, toUsername } from "./common.js";
-import { msgBox, loadData, reportList, onReportAction, roomItems, onRoomAction, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor } from "./ui.js";
+import { sb, t, applyI18n, renderNav, setNavUser, esc, money, options, CITIES, TYPES, getProfile, toEmail, toUsername } from "./common.js";
+import { msgBox, loadData, reportList, onReportAction, roomItems, onRoomAction, onRoomInput, calcTotalPayment, roomFormFields, roomRowFromForm, paymentEditorHtml, bindPaymentEditor } from "./ui.js";
 
 const app = document.getElementById("app");
 
@@ -80,12 +80,14 @@ function showAdmin(me) {
     latestProfMap = profMap;
     const stat = (label, n, cls = "") => `<div class="fact-card ${cls}"><span class="muted">${esc(label)}</span><strong>${n}</strong></div>`;
     const count = (role) => d.profiles.filter((p) => p.role === role).length;
+    const totalRev = d.rooms.filter((r) => r.renter_id).reduce((sum, r) => sum + calcTotalPayment(r), 0);
 
     document.getElementById("stats").innerHTML =
       stat(t("role_owner"), count("owner"), "fact-primary") +
       stat(t("role_renter"), count("renter"), "fact-ok") +
       stat(t("rooms"), d.rooms.length) +
-      stat(t("openReports"), d.reports.filter((p) => p.status === "open").length, "fact-warn");
+      stat(t("openReports"), d.reports.filter((p) => p.status === "open").length, "fact-warn") +
+      stat(t("totalRevenue"), money(totalRev), "fact-accent");
 
     document.getElementById("usersCount").textContent = d.profiles.length;
     document.getElementById("roomsCount").textContent = d.rooms.length;
@@ -201,6 +203,7 @@ function showAdmin(me) {
     reload();
   };
   document.getElementById("rooms").addEventListener("click", (e) => onRoomAction(e, reload));
+  document.getElementById("rooms").addEventListener("input", onRoomInput);
   document.getElementById("reports").addEventListener("click", (e) => onReportAction(e, reload));
   reload();
 }

@@ -196,6 +196,35 @@ textarea { resize: vertical; }
 .fact-warn strong { color: var(--warn); }
 .fact-accent { background: #f5f3ff; border-color: #ddd6fe; }
 .fact-accent strong { color: #5b21b6; }
+.fact-sub { font-size: .78rem; margin-top: 2px; }
+
+.total-banner {
+  margin-top: 14px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);
+  border: 1px solid #bfdbfe;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.total-label { font-size: .95rem; font-weight: 700; color: var(--primary-dark); }
+.total-breakdown { font-size: .82rem; margin-top: 2px; }
+.total-value { font-size: 1.5rem; font-weight: 800; color: var(--primary-dark); letter-spacing: -0.02em; }
+.total-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+}
+.total-bar strong { font-size: 1.15rem; color: var(--primary-dark); }
+.payment-total { font-size: 1.25rem !important; color: var(--primary-dark) !important; }
 
 /* ── Room Cards ── */
 .room-item, .report {
